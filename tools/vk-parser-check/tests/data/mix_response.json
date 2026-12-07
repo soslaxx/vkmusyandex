@@ -1,0 +1,29 @@
+{
+  "count": 3,
+  "items": [
+    {
+      "owner_id": 123,
+      "id": 456,
+      "artist": "Artist One",
+      "title": "Night Drive",
+      "duration": 211,
+      "url": "https://example.test/night-drive.mp3?expires=1",
+      "access_key": null
+    },
+    {
+      "owner_id": 321,
+      "id": 654,
+      "artist": "Artist Two",
+      "title": "No stream URL",
+      "duration": 180
+    },
+    {
+      "owner_id": -42,
+      "id": 22,
+      "artist": "Group",
+      "title": "Live",
+      "duration": 199,
+      "url": "https://example.test/live.mp3"
+    }
+  ]
+}

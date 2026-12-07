@@ -10,23 +10,24 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-pub const BASE: &str = "/data/opt/spotify-connect";
-pub const INIT: &str = "/etc/init.d/S99spotify-connect";
-pub const RECEIVER_PID: &str = "/run/spotify-connect.pid";
-pub const SUPERVISOR_PID: &str = "/run/spotiya-supervisor.pid";
-pub const ASSET: &str = "spotiya-armv7-linux-gnueabihf.tar.gz";
+pub const BASE: &str = "/data/opt/vkstation";
+pub const INIT: &str = "/etc/init.d/S99vkstation";
+pub const RECEIVER_PID: &str = "/run/vkstation.pid";
+pub const SUPERVISOR_PID: &str = "/run/vkstation-supervisor.pid";
+pub const ASSET: &str = "vkstation-armv7-linux-gnueabihf.tar.gz";
 const FILES: &[&str] = &[
-    "spotiya",
+    "vkstation",
     "run.sh",
     "start.sh",
     "stop.sh",
     "boot.sh",
     "service.sh",
     "cli.sh",
+    "vk-audio-pipe.sh",
     "profiles/mini1.json",
     "profiles/mini2.json",
     "profiles/generic.json",
-    "S99spotify-connect",
+    "S99vkstation",
 ];
 const KEEP: usize = 2;
 pub fn error(message: impl Into<String>) -> io::Error {
@@ -56,7 +57,7 @@ pub fn version(binary: &Path) -> io::Result<String> {
     let output = command(binary, &[OsStr::new("--version")], Duration::from_secs(5))?;
     let text = std::str::from_utf8(&output.stdout).map_err(|_| error("Invalid binary version"))?;
     let mut words = text.split_whitespace();
-    if !output.status.success() || words.next() != Some("spotiya") {
+    if !output.status.success() || words.next() != Some("vkstation") {
         return Err(error("Binary version check failed"));
     }
     let value = words
@@ -79,7 +80,7 @@ pub fn free_bytes(path: &Path) -> io::Result<u64> {
 /// The pid in `pidfile`, if that process runs the binary installed in `base`.
 pub fn live_pid(base: &Path, pidfile: &Path) -> Option<u32> {
     let pid: u32 = fs::read_to_string(pidfile).ok()?.trim().parse().ok()?;
-    let expected = fs::canonicalize(base.join("spotiya")).ok()?;
+    let expected = fs::canonicalize(base.join("vkstation")).ok()?;
     (fs::read_link(format!("/proc/{pid}/exe")).ok()? == expected).then_some(pid)
 }
 pub struct Temporary(pub PathBuf);
@@ -155,11 +156,11 @@ impl Layout {
         Self {
             base: BASE.into(),
             init: INIT.into(),
-            cli: "/usr/bin/spotiya".into(),
+            cli: "/usr/bin/vkstation".into(),
         }
     }
     fn destination(&self, file: &str) -> PathBuf {
-        if file == "S99spotify-connect" {
+        if file == "S99vkstation" {
             self.init.clone()
         } else {
             self.base.join(file)
@@ -226,7 +227,7 @@ fn copy_atomic(source: &Path, destination: &Path) -> io::Result<()> {
         .parent()
         .ok_or_else(|| error("Invalid install destination"))?;
     fs::create_dir_all(parent)?;
-    let temporary = parent.join(format!(".spotiya-copy-{}", uuid::Uuid::new_v4()));
+    let temporary = parent.join(format!(".vkstation-copy-{}", uuid::Uuid::new_v4()));
     let result = (|| {
         fs::copy(source, &temporary)?;
         fs::File::open(&temporary)?.sync_all()?;
@@ -238,7 +239,7 @@ fn copy_atomic(source: &Path, destination: &Path) -> io::Result<()> {
     result
 }
 fn source(root: &Path, binary: &Path, file: &str) -> PathBuf {
-    if file == "spotiya" {
+    if file == "vkstation" {
         binary.into()
     } else if file.starts_with("profiles/") {
         root.join(file)
@@ -426,7 +427,7 @@ fn transaction(
     }
     let result: io::Result<()> = (|| {
         for &file in FILES {
-            if file == "S99spotify-connect" {
+            if file == "S99vkstation" {
                 copy_atomic(&stage.0.join(file), &layout.destination(file))?;
             } else {
                 if let Some(parent) = layout.destination(file).parent() {
@@ -488,11 +489,11 @@ pub fn install(root: &Path, binary: &Path, newer_only: bool) -> io::Result<()> {
             .ok()
             .is_none_or(|p| p != layout.base.join("cli.sh"))
     {
-        return Err(error("/usr/bin/spotiya belongs to another installation"));
+        return Err(error("/usr/bin/vkstation belongs to another installation"));
     }
     let version = version(binary)?;
     if newer_only
-        && let Ok(installed) = self::version(&layout.base.join("spotiya"))
+        && let Ok(installed) = self::version(&layout.base.join("vkstation"))
         && crate::update::parse_version(&installed)? >= crate::update::parse_version(&version)?
     {
         println!("An equal or newer version is already installed; installation skipped.");
@@ -514,7 +515,7 @@ pub fn install(root: &Path, binary: &Path, newer_only: bool) -> io::Result<()> {
     let profile = profile["profile"]["id"]
         .as_str()
         .ok_or_else(|| error("Candidate returned an invalid profile"))?;
-    let installed = layout.base.join("spotiya").exists();
+    let installed = layout.base.join("vkstation").exists();
     let running = !installed
         || live_pid(&layout.base, Path::new(RECEIVER_PID)).is_some()
         || live_pid(&layout.base, Path::new(SUPERVISOR_PID)).is_some();
@@ -532,7 +533,7 @@ pub fn install(root: &Path, binary: &Path, newer_only: bool) -> io::Result<()> {
         (Err(cause), Err(e)) => return Err(error(format!("{cause}. Also: {e}"))),
     };
     println!(
-        "Installed spotiya {version}; {}. Backup: {}",
+        "Installed vkstation {version}; {}. Backup: {}",
         if running {
             "receiver ready"
         } else {
@@ -631,8 +632,8 @@ fn uninstall_files(
         )));
     }
     if let Ok(meta) = fs::symlink_metadata(&layout.init) {
-        let expected = fs::read(layout.base.join("S99spotify-connect"))
-            .unwrap_or_else(|_| include_bytes!("../packaging/S99spotify-connect").to_vec());
+        let expected = fs::read(layout.base.join("S99vkstation"))
+            .unwrap_or_else(|_| include_bytes!("../packaging/S99vkstation").to_vec());
         if !meta.is_file() || fs::read(&layout.init)? != expected {
             return Err(error(
                 "Init script belongs to another installation or was modified",
@@ -651,7 +652,6 @@ fn uninstall_files(
         remove_path(path)
             .map_err(|e| error(format!("Could not remove {}: {e}", path.display())))?;
     }
-    crate::soloist_install::uninstall_owned(&layout.base)?;
     remove_path(&layout.base)
         .map_err(|e| error(format!("Could not remove {}: {e}", layout.base.display())))
 }
@@ -684,23 +684,21 @@ pub fn uninstall(assume_yes: bool) -> io::Result<()> {
         RECEIVER_PID,
         SUPERVISOR_PID,
         crate::control::STATUS,
-        "/run/spotiya.status.new",
+        "/run/vkstation.status.new",
         crate::voice::CONTROL,
-        "/run/spotiya-airplay",
-        "/run/spotiya-youtube.control",
-        "/run/spotiya-youtube.levels",
-        "/run/spotiya-soloist-levels",
-        "/run/spotify-connect-stop",
+        "/run/vkstation-airplay",
+        "/run/vkstation-youtube.control",
+        "/run/vkstation-youtube.levels",
+        "/run/vkstation-stop",
     ]
     .into_iter()
     .map(PathBuf::from)
     .collect();
     for log in [
         crate::supervisor::LOG,
-        "/tmp/spotify-connect-supervisor.log",
-        "/tmp/spotiya-airplay.log",
-        "/tmp/spotiya-youtube.log",
-        "/tmp/spotiya-soloist.log",
+        "/tmp/vkstation-supervisor.log",
+        "/tmp/vkstation-airplay.log",
+        "/tmp/vkstation-youtube.log",
     ] {
         runtime.push(log.into());
         runtime.push(format!("{log}.1").into());
@@ -766,7 +764,7 @@ mod tests {
             self.calls.push("ready");
             if let Some(backups) = self.sabotage.take() {
                 for entry in fs::read_dir(backups).unwrap() {
-                    let _ = fs::remove_file(entry.unwrap().path().join("spotiya"));
+                    let _ = fs::remove_file(entry.unwrap().path().join("vkstation"));
                 }
             }
             if self.fail {
@@ -778,7 +776,7 @@ mod tests {
         }
     }
     fn fixture() -> (Temporary, Layout, PathBuf) {
-        let temp = Temporary::new(&std::env::temp_dir(), "spotiya-install-test").unwrap();
+        let temp = Temporary::new(&std::env::temp_dir(), "vkstation-install-test").unwrap();
         let layout = Layout {
             base: temp.0.join("installed"),
             init: temp.0.join("init"),
@@ -787,7 +785,7 @@ mod tests {
         fs::create_dir(&layout.base).unwrap();
         let root = temp.0.join("package");
         for &f in FILES {
-            let path = source(&root, &root.join("spotiya"), f);
+            let path = source(&root, &root.join("vkstation"), f);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, b"new").unwrap();
             let old = layout.destination(f);
@@ -805,11 +803,7 @@ mod tests {
     }
     fn uninstall_fixture() -> (Temporary, Layout, PathBuf) {
         let fixture = fixture();
-        fs::write(
-            &fixture.1.init,
-            include_bytes!("../packaging/S99spotify-connect"),
-        )
-        .unwrap();
+        fs::write(&fixture.1.init, include_bytes!("../packaging/S99vkstation")).unwrap();
         fixture
     }
     #[test]
@@ -839,7 +833,7 @@ mod tests {
         let mut stopped = false;
         uninstall_files(&layout, std::slice::from_ref(&runtime), || {
             stopped = true;
-            assert!(layout.base.join("spotiya").exists());
+            assert!(layout.base.join("vkstation").exists());
             assert!(layout.init.exists());
             Ok(())
         })
@@ -857,7 +851,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(message.contains("Uninstall aborted: fixture stop failed"));
-        assert_eq!(fs::read(layout.base.join("spotiya")).unwrap(), b"old");
+        assert_eq!(fs::read(layout.base.join("vkstation")).unwrap(), b"old");
         assert!(layout.base.join("receiver-state/credentials.json").exists());
         assert!(layout.init.exists() && layout.cli.exists());
     }
@@ -881,11 +875,7 @@ mod tests {
                 .to_string()
                 .contains("Init script belongs to another installation")
         );
-        fs::write(
-            &layout.init,
-            include_bytes!("../packaging/S99spotify-connect"),
-        )
-        .unwrap();
+        fs::write(&layout.init, include_bytes!("../packaging/S99vkstation")).unwrap();
         let _lock = crate::file_lock(&layout.base.join("receiver-state"), "install.lock").unwrap();
         assert!(
             uninstall_files(&layout, &[], || panic!("must not stop"))
@@ -899,7 +889,8 @@ mod tests {
     fn uninstall_stops_orphaned_helpers_only_from_its_own_directory() {
         use std::os::unix::process::ExitStatusExt;
 
-        let temp = Temporary::new(&std::env::temp_dir(), "spotiya-uninstall-process-test").unwrap();
+        let temp =
+            Temporary::new(&std::env::temp_dir(), "vkstation-uninstall-process-test").unwrap();
         let base = temp.0.join("installed");
         fs::create_dir(&base).unwrap();
         let helper = base.join("helper");
@@ -951,7 +942,7 @@ mod tests {
             transaction(
                 &layout,
                 &root,
-                &root.join("spotiya"),
+                &root.join("vkstation"),
                 true,
                 "mini2",
                 &mut svc
@@ -985,7 +976,7 @@ mod tests {
         let message = transaction(
             &layout,
             &root,
-            &root.join("spotiya"),
+            &root.join("vkstation"),
             true,
             "mini2",
             &mut svc,
@@ -1010,14 +1001,14 @@ mod tests {
         let message = transaction(
             &layout,
             &root,
-            &root.join("spotiya"),
+            &root.join("vkstation"),
             true,
             "mini2",
             &mut svc,
         )
         .unwrap_err()
         .to_string();
-        assert!(message.contains("Could not restore spotiya"), "{message}");
+        assert!(message.contains("Could not restore vkstation"), "{message}");
         assert!(message.contains("receiver did not stop"), "{message}");
     }
     #[test]
@@ -1031,7 +1022,7 @@ mod tests {
             sabotage: None,
         };
         let install = |svc: &mut Fake| {
-            transaction(&layout, &root, &root.join("spotiya"), true, "mini2", svc)
+            transaction(&layout, &root, &root.join("vkstation"), true, "mini2", svc)
                 .unwrap_err()
                 .to_string()
         };
@@ -1073,7 +1064,7 @@ mod tests {
         )
         .unwrap();
         let install = |svc: &mut Fake| {
-            transaction(&layout, &root, &root.join("spotiya"), false, "mini2", svc).unwrap()
+            transaction(&layout, &root, &root.join("vkstation"), false, "mini2", svc).unwrap()
         };
         let first = install(&mut svc);
         let second = install(&mut svc);
@@ -1123,7 +1114,7 @@ mod tests {
         transaction(
             &layout,
             &root,
-            &root.join("spotiya"),
+            &root.join("vkstation"),
             true,
             "mini1",
             &mut service,
@@ -1155,7 +1146,7 @@ mod tests {
             transaction(
                 &layout,
                 &root,
-                &root.join("spotiya"),
+                &root.join("vkstation"),
                 false,
                 "mini2",
                 &mut svc,
@@ -1163,7 +1154,7 @@ mod tests {
             .unwrap();
         }
         assert!(svc.calls.is_empty());
-        assert_eq!(fs::read(layout.base.join("spotiya")).unwrap(), b"new");
+        assert_eq!(fs::read(layout.base.join("vkstation")).unwrap(), b"new");
         assert_eq!(
             fs::read_dir(layout.base.join("backups")).unwrap().count(),
             KEEP + 1

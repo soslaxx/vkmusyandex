@@ -32,7 +32,7 @@ fn remove_pid(path: &Path, pid: u32) {
         let _ = fs::remove_file(path);
     }
 }
-pub const LOG: &str = "/tmp/spotify-connect.log";
+pub const LOG: &str = "/tmp/vkstation.log";
 const LOG_LIMIT: u64 = 256 * 1024;
 pub fn open_log(path: &Path) -> io::Result<File> {
     match trim_log(path) {
@@ -196,7 +196,7 @@ pub async fn run(options: &Options) -> io::Result<()> {
         state: options.state_dir.clone(),
         parent_pid: crate::installation::SUPERVISOR_PID.into(),
         child_pid: crate::installation::RECEIVER_PID.into(),
-        stop: "/run/spotify-connect-stop".into(),
+        stop: "/run/vkstation-stop".into(),
         log: LOG.into(),
         status: crate::control::STATUS.into(),
         first_delay: Duration::from_secs(2),
@@ -217,7 +217,7 @@ mod tests {
     use tokio::sync::oneshot;
     fn fixture(script: &str) -> (PathBuf, Config) {
         let root =
-            std::env::temp_dir().join(format!("spotiya-supervisor-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("vkstation-supervisor-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&root).unwrap();
         let path = root.join("child.sh");
         fs::write(&path, script).unwrap();

@@ -1,3 +1,4 @@
+pub use crate::voice_intent::{Intent, intent, native_volume_request};
 use std::{collections::VecDeque, io, net::SocketAddr, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -6,164 +7,13 @@ use tokio::{
     time::Instant,
 };
 
-pub const CONTROL: &str = "/run/spotiya.control";
+pub const CONTROL: &str = "/run/vkstation.control";
 const MAX_FRAME: usize = 512 * 1024;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Intent {
-    Play(String),
-    Resume,
-    Pause,
-    Next,
-    Previous,
-    Toggle,
-    Volume(u16),
-    Voice(bool),
-    Spectrum(bool),
-    Airplay(bool),
-    Youtube(bool),
-    Release,
-    Retry,
-}
 pub struct Event {
     pub intent: Intent,
     pub received: Instant,
     pub from_voice: bool,
-}
-
-fn without_activation(text: &str) -> &str {
-    text.strip_prefix("алиса,")
-        .or_else(|| text.strip_prefix("алиса "))
-        .unwrap_or(text)
-        .trim()
-}
-
-pub fn intent(text: &str) -> Option<Intent> {
-    let text = text
-        .trim()
-        .trim_matches(['.', '!', '?'])
-        .to_lowercase()
-        .replace('ё', "е");
-    let text = without_activation(&text);
-    match text {
-        "стоп"
-        | "хватит"
-        | "пауза"
-        | "останови музыку"
-        | "выключи музыку"
-        | "поставь на паузу"
-        | "останови воспроизведение" => return Some(Intent::Pause),
-        "дальше" | "следующий" | "следующий трек" | "следующая песня" | "переключи трек" =>
-        {
-            return Some(Intent::Next);
-        }
-        "назад" | "предыдущий трек" | "предыдущая песня" => {
-            return Some(Intent::Previous);
-        }
-        "играй"
-        | "продолжи"
-        | "продолжай"
-        | "продолжи музыку"
-        | "продолжай музыку"
-        | "включи музыку" => {
-            return Some(Intent::Resume);
-        }
-        _ => {}
-    }
-    let rest = ["включи ", "поставь ", "запусти ", "сыграй "]
-        .iter()
-        .find_map(|p| text.strip_prefix(p))?
-        .trim();
-    let music_prefix = [
-        "песню ",
-        "трек ",
-        "музыку ",
-        "группу ",
-        "исполнителя ",
-        "альбом ",
-        "плейлист ",
-    ];
-    let explicit = music_prefix.iter().find_map(|p| rest.strip_prefix(p));
-    let query = explicit.unwrap_or(rest).trim().trim_matches('"').trim();
-    if query.is_empty() || query.len() > 400 {
-        return None;
-    }
-    let home = [
-        "свет",
-        "освещение",
-        "ламп",
-        "люстр",
-        "торшер",
-        "ночник",
-        "розетк",
-        "телевизор",
-        "тв",
-        "кондиционер",
-        "вентилятор",
-        "обогревател",
-        "пылесос",
-        "робот",
-        "чайник",
-        "будильник",
-        "таймер",
-        "блютуз",
-        "bluetooth",
-        "режим",
-        "экран",
-        "микрофон",
-        "громк",
-        "звук",
-        "отоплен",
-        "увлажнител",
-        "очистител",
-        "зарядк",
-    ];
-    if explicit.is_none()
-        && query
-            .split_whitespace()
-            .any(|word| home.iter().any(|p| word.starts_with(p)))
-    {
-        return None;
-    }
-    Some(Intent::Play(query.to_owned()))
-}
-
-fn native_volume_request(text: &str) -> bool {
-    let normalized = text.trim().to_lowercase().replace('ё', "е");
-    let text = without_activation(&normalized);
-    let mut words = text.split_whitespace();
-    let Some(first) = words.next() else {
-        return false;
-    };
-    if matches!(
-        first.trim_end_matches(['.', '!', '?']),
-        "громче" | "тише" | "погромче" | "потише"
-    ) {
-        return true;
-    }
-    if first == "громкость" {
-        return words.next().is_some();
-    }
-    matches!(
-        first,
-        "сделай"
-            | "поставь"
-            | "установи"
-            | "измени"
-            | "увеличь"
-            | "уменьши"
-            | "добавь"
-            | "убавь"
-            | "прибавь"
-            | "включи"
-            | "выключи"
-            | "отключи"
-    ) && words.next().is_some_and(|word| {
-        matches!(
-            word,
-            "звук" | "громкость" | "громче" | "тише" | "погромче" | "потише"
-        )
-    })
 }
 
 // QuasarMessage uses {252: serialized payload, 253: message type}.
@@ -348,8 +198,15 @@ pub async fn prepare_playback(address: Option<SocketAddr>, from_voice: bool) -> 
     Ok(())
 }
 pub fn playable_track(text: &str) -> Option<String> {
+    let text = text.trim();
+    if let Some(id) = text.strip_prefix("vk:") {
+        let (owner, audio) = id.split_once('_')?;
+        owner.parse::<i64>().ok()?;
+        audio.parse::<u64>().ok()?;
+        return Some(text.to_owned());
+    }
     use librespot::core::spotify_uri::SpotifyUri;
-    let uri = SpotifyUri::from_uri(text.trim()).ok()?;
+    let uri = SpotifyUri::from_uri(text).ok()?;
     match uri {
         SpotifyUri::Track { .. } | SpotifyUri::Episode { .. } => Some(uri.to_uri()),
         _ => None,
@@ -443,20 +300,7 @@ pub async fn watch(
     }
 }
 pub fn context(query: &str) -> String {
-    let mut value = String::from("spotify:search:");
-    for byte in query.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                value.push(char::from(byte))
-            }
-            b' ' => value.push('+'),
-            byte => {
-                use std::fmt::Write;
-                let _ = write!(value, "%{byte:02X}");
-            }
-        }
-    }
-    value
+    query.to_owned()
 }
 
 #[cfg(test)]
@@ -567,7 +411,7 @@ mod tests {
             read_events(&mut server, &sender, &observed, &mut VecDeque::new()).await
         });
         let cases = [
-            ("хватит", Intent::Pause),
+            ("хватит", Intent::Release),
             ("продолжи", Intent::Resume),
             ("продолжай", Intent::Resume),
             ("дальше", Intent::Next),
@@ -662,10 +506,10 @@ mod tests {
             intent("Включи песню Всё идёт по плану"),
             Some(Intent::Play("все идет по плану".into()))
         );
-        assert_eq!(intent("Останови музыку"), Some(Intent::Pause));
+        assert_eq!(intent("Останови музыку"), Some(Intent::Release));
         for phrase in ["Хватит!", "Алиса, хватит", "Алиса хватит", "Алиса,хватит"]
         {
-            assert_eq!(intent(phrase), Some(Intent::Pause), "{phrase}");
+            assert_eq!(intent(phrase), Some(Intent::Release), "{phrase}");
         }
         for phrase in ["Играй", "Продолжи", "Продолжай", "Алиса, продолжай"]
         {
@@ -687,8 +531,8 @@ mod tests {
         ] {
             assert_eq!(intent(s), None, "{s}");
         }
-        assert_eq!(context("never gonna"), "spotify:search:never+gonna");
-        assert_eq!(context("a/b?c"), "spotify:search:a%2Fb%3Fc");
+        assert_eq!(context("never gonna"), "never gonna");
+        assert_eq!(context("a/b?c"), "a/b?c");
     }
     #[test]
     fn persisted_track_accepts_only_playable_spotify_items() {

@@ -18,4 +18,4 @@ export PKG_CONFIG_LIBDIR="$SPOTIYA_ALSA_SYSROOT/usr/lib/pkgconfig"
 export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_RUSTFLAGS="-C target-cpu=${SPOTIYA_TARGET_CPU:-cortex-a53} -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,-z,max-page-size=4096"
 cd "$SPOTIYA_ROOT"
 cargo build --locked --release --target armv7-unknown-linux-gnueabihf
-"$SPOTIYA_ROOT/scripts/check-arm-abi.sh" "${CARGO_TARGET_DIR:-target}/armv7-unknown-linux-gnueabihf/release/spotiya"
+"$SPOTIYA_ROOT/scripts/check-arm-abi.sh" "${CARGO_TARGET_DIR:-target}/armv7-unknown-linux-gnueabihf/release/vkstation"

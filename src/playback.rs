@@ -30,7 +30,7 @@ impl Default for Playback {
     }
 }
 impl Playback {
-    pub fn soloist(&mut self, state: &crate::soloist::State) {
+    pub fn vk(&mut self, state: &crate::vk_backend::State) {
         self.phase = if !state.connected || !state.active {
             Phase::Idle
         } else {

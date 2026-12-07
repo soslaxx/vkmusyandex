@@ -17,14 +17,14 @@ use tokio::{
     time::Instant,
 };
 
-pub const STATUS: &str = "/run/spotiya.status";
+pub const STATUS: &str = "/run/vkstation.status";
 #[derive(Default, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Status {
     pub active: bool,
-    pub spotify_backend: String,
+    pub music_backend: String,
     pub backend_error: String,
-    pub soloist_available: bool,
+    pub vk_ready: bool,
     pub airplay_available: bool,
     pub airplay_enabled: bool,
     pub airplay_running: bool,
@@ -39,7 +39,7 @@ pub struct Status {
     pub loading: bool,
     pub error: String,
     pub retry_required: bool,
-    /// "credentials" or "premium" when Spotify refused the login and retries stopped.
+    /// Reserved for login flows provided by optional integrations.
     pub login_refused: String,
     pub retry_after_secs: u32,
     pub failed_tracks: u8,
@@ -144,7 +144,11 @@ pub async fn serve(
             let mut socket = reader.into_inner().into_inner();
             if line.trim() == "LOGIN" {
                 let Some(config) = config else {
-                    let _=socket.write_all(b"ERROR Soloist uses its own API key and Spotify Connect pairing; use spotiya soloist key, then select the device in Spotify\n").await;
+                    let _ = socket
+                        .write_all(
+                            b"ERROR VK token setup: vkstation --vk-token < private-token-file\n",
+                        )
+                        .await;
                     return;
                 };
                 let (r, w) = socket.into_split();
@@ -214,7 +218,7 @@ pub async fn serve(
                 {
                     "ERROR Install the optional YouTube package first\n".into()
                 } else if matches!(intent, Intent::Retry)
-                    && status.spotify_backend != "soloist"
+                    && status.music_backend != "vk"
                     && (!status.retry_required || status.retry_after_secs > 0)
                 {
                     format!(

@@ -65,7 +65,6 @@ class MaintenanceCLI(unittest.TestCase):
             path = "/tmp/report with spaces; $(false).json"
             cases = [
                 (["addon", "install", "airplay"], ["--addon-install", "airplay"]),
-                (["addon", "install", "soloist"], ["--addon-install", "soloist"]),
                 (["addon", "remove", "airplay"], ["--addon-remove", "airplay"]),
                 (["addon", "file", "airplay", path, "/tmp/AIRPLAY_SHA256SUMS"], ["--addon-install-file", "airplay", path, "/tmp/AIRPLAY_SHA256SUMS"]),
                 (["doctor"], ["--doctor"]),
@@ -76,10 +75,10 @@ class MaintenanceCLI(unittest.TestCase):
                 (["update", "file", path, "/tmp/SHA256SUMS"], ["--update-file", path, "/tmp/SHA256SUMS"]),
             ]
             for command, expected in cases:
-                result = subprocess.run([str(ROOT / "bin/spotiya"), "--device", "fixture:5555"] + command, env=env, capture_output=True, text=True)
+                result = subprocess.run([str(ROOT / "bin/vkstation"), "--device", "fixture:5555"] + command, env=env, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
             calls = [json.loads(line) for line in log.read_text().splitlines()]
             self.assertEqual(len(calls), len(cases))
             for call, (_, expected) in zip(calls, cases):
                 self.assertEqual(call[:3], ["-s", "fixture:5555", "shell"])
-                self.assertEqual(shlex.split(call[3]), ["/data/opt/spotify-connect/spotiya"] + expected)
+                self.assertEqual(shlex.split(call[3]), ["/data/opt/vkstation/vkstation"] + expected)

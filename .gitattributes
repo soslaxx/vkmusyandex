@@ -1,1 +1,4 @@
 *.patch -whitespace
+*.sh text eol=lf
+packaging/S99vkstation text eol=lf
+bin/vkstation text eol=lf

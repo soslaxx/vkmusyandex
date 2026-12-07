@@ -18,7 +18,7 @@ impl Terminal {
     fn enter() -> io::Result<Self> {
         if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
             return Err(io::Error::other(
-                "TUI needs a terminal; use adb shell -t or spotiya tui",
+                "TUI needs a terminal; use adb shell -t or vkstation tui",
             ));
         }
         let mut saved = unsafe { std::mem::zeroed() };
@@ -140,10 +140,10 @@ fn state(status: &Status) -> (&'static str, Rgb) {
         ("PREMIUM REQUIRED", screen::ERROR)
     } else if !status.login_refused.is_empty() {
         ("LOGIN REQUIRED", screen::ERROR)
-    } else if status.spotify_backend == "soloist" && !status.backend_error.is_empty() {
-        ("SOLOIST ERROR", screen::ERROR)
-    } else if status.spotify_backend == "soloist" && !status.connected {
-        ("PAIR IN SPOTIFY", screen::DIM)
+    } else if status.music_backend == "vk" && !status.backend_error.is_empty() {
+        ("VK MUSIC ERROR", screen::ERROR)
+    } else if status.music_backend == "vk" && !status.connected {
+        ("SET VK TOKEN", screen::DIM)
     } else if !status.connected {
         ("CONNECTING", screen::INFO)
     } else if !status.error.is_empty() {
@@ -286,7 +286,7 @@ fn dashboard(
             0,
             0,
             width,
-            "Enlarge the terminal for spotiya",
+            "Enlarge the terminal for vkstation",
             Style::new(screen::WARN),
         );
         let (label, colour) = state(status);
@@ -320,7 +320,7 @@ fn dashboard(
         w: width,
         h: 3,
     };
-    c.panel(header, "spotiya", &[]);
+    c.panel(header, "vkstation", &[]);
     c.text_right(
         width - 2,
         0,
@@ -341,7 +341,7 @@ fn dashboard(
     let place = [
         status.name.as_str(),
         status.profile.as_str(),
-        status.spotify_backend.as_str(),
+        status.music_backend.as_str(),
     ]
     .into_iter()
     .filter(|s| !s.is_empty())
@@ -587,7 +587,7 @@ fn dashboard(
     let rest = height.saturating_sub(top);
     if rest < 4 {
         // No room for the graph; the global keys move to the bottom edge of the header.
-        c.panel(header, "spotiya", global);
+        c.panel(header, "vkstation", global);
         return c;
     }
     let area = Area {
@@ -673,7 +673,7 @@ fn menu(content: Vec<String>, width: usize, height: usize) -> Canvas {
         w: width,
         h: height,
     };
-    c.panel(area, &format!("spotiya · {title}"), &[]);
+    c.panel(area, &format!("vkstation · {title}"), &[]);
     let inner = area.inner();
     let mut y = inner.y;
     for line in lines.skip_while(|l| l.is_empty()) {
@@ -894,9 +894,6 @@ impl AddonMenu {
             out.push("Installation in progress. c: cancel download".into());
         } else if self.confirm_remove {
             out.push(format!("Press x again to remove {}", addon.name));
-        } else if state.installed && addon.id == "soloist" {
-            out.push("Enter: set API key (hidden input)".into());
-            out.push("Select backend: spotiya backend soloist; spotiya restart".into());
         } else if state.installed {
             out.push(format!(
                 "Enter: {} {}",
@@ -914,7 +911,7 @@ impl AddonMenu {
                 addon.name
             ));
             out.push(format!(
-                "GitHub Releases: klockky/spotiya v{}",
+                "GitHub Releases: soslaxx/vkmusyandex v{}",
                 env!("CARGO_PKG_VERSION")
             ));
         }
@@ -948,53 +945,6 @@ pub fn run(state_dir: &Path, show_addons: bool) -> io::Result<()> {
         result => result,
     }
 }
-#[derive(Default)]
-struct KeyPrompt {
-    value: String,
-    error: String,
-}
-impl KeyPrompt {
-    fn lines(&self) -> Vec<String> {
-        vec![
-            "SPOTIFY SOLOIST — API KEY".into(),
-            "Create a key: https://developer.spotify.com/dashboard/soloist".into(),
-            "Paste your API key. Input is hidden.".into(),
-            format!("{} characters entered", self.value.len()),
-            "Enter: save   Esc: cancel".into(),
-            self.error.clone(),
-        ]
-    }
-    // Returns true when the dialog should close; errors never include the input.
-    fn key(&mut self, key: u8, state: &Path, notice: &mut String) -> bool {
-        match key {
-            27 => {
-                *notice =
-                    "Key entry cancelled. Select Soloist and press Enter to try again.".into();
-                return true;
-            }
-            b'\r' | b'\n' => match crate::soloist::store_key(state, &self.value) {
-                Ok(()) => {
-                    *notice =
-                        "Key saved. Run spotiya retry; after switching backend, spotiya restart."
-                            .into();
-                    return true;
-                }
-                Err(_) => {
-                    self.error = "Could not save key: check the key and available storage.".into()
-                }
-            },
-            8 | 127 => {
-                self.value.pop();
-            }
-            c if (c.is_ascii_graphic() || c == b' ') && self.value.len() < 4097 => {
-                self.value.push(c as char)
-            }
-            _ => {}
-        }
-        false
-    }
-}
-
 fn session(state_dir: &Path, show_addons: bool) -> io::Result<()> {
     use std::io::BufRead;
     // Declared before the terminal so it drops after it: waiting for an install to stop
@@ -1010,7 +960,6 @@ fn session(state_dir: &Path, show_addons: bool) -> io::Result<()> {
     let mut addons = show_addons.then(AddonMenu::default);
     let (addon_messages, addon_rx) = mpsc::channel();
     let mut addon_notice = String::new();
-    let mut key_prompt: Option<KeyPrompt> = None;
     let (updates, rx) = mpsc::channel::<String>();
     let mut login_socket: Option<std::os::unix::net::UnixStream> = None;
     let mut screen = Screen::new(screen::Colors::detect());
@@ -1049,12 +998,6 @@ fn session(state_dir: &Path, show_addons: bool) -> io::Result<()> {
                 crate::addons::Message::Finished(result) => {
                     if let Some(job) = addon_job.take() {
                         let addon = crate::addons::find(job.id)?;
-                        if result.is_ok()
-                            && addon.id == "soloist"
-                            && crate::soloist::key_required(state_dir)
-                        {
-                            key_prompt = Some(KeyPrompt::default());
-                        }
                         addon_notice = match result {
                             Err(e) => e.to_string(),
                             Ok(outcome) => match addon.command {
@@ -1087,9 +1030,7 @@ fn session(state_dir: &Path, show_addons: bool) -> io::Result<()> {
             last_draw = Instant::now() - Duration::from_secs(1);
         }
         if last_draw.elapsed() >= Duration::from_millis(250) {
-            if let Some(prompt) = &key_prompt {
-                draw_lines(&mut screen, prompt.lines())?;
-            } else if let Some(menu) = &addons {
+            if let Some(menu) = &addons {
                 menu.draw(
                     &mut screen,
                     &status,
@@ -1128,19 +1069,6 @@ fn session(state_dir: &Path, show_addons: bool) -> io::Result<()> {
                     let _ = s.shutdown(std::net::Shutdown::Both);
                 }
                 return Ok(());
-            }
-            if let Some(prompt) = key_prompt.as_mut() {
-                let finished = prompt.key(key, state_dir, &mut addon_notice);
-                if finished {
-                    key_prompt = None;
-                }
-                last_draw = Instant::now() - Duration::from_secs(1);
-                // Discard the rest of this input batch after saving/cancelling so a
-                // pasted newline or escape sequence cannot trigger an add-on action.
-                if finished {
-                    break;
-                }
-                continue;
             }
             if let Some(menu) = addons.as_mut() {
                 match menu.key(key) {
@@ -1187,10 +1115,6 @@ fn session(state_dir: &Path, show_addons: bool) -> io::Result<()> {
                             addon_notice = "An add-on installation is already running".into();
                         } else if (addon.state)(&status).installed {
                             addon_notice = match addon.command {
-                                None if addon.id == "soloist" => {
-                                    key_prompt = Some(KeyPrompt::default());
-                                    String::new()
-                                }
                                 None => {
                                     format!("{} ready; used automatically when needed", addon.name)
                                 }
@@ -1390,37 +1314,6 @@ fn session(state_dir: &Path, show_addons: bool) -> io::Result<()> {
 mod tests {
     use super::*;
     #[test]
-    fn soloist_key_dialog_hides_input_and_preserves_key_on_cancel() {
-        let dir = crate::installation::Temporary::new(&std::env::temp_dir(), "key-dialog").unwrap();
-        let mut prompt = KeyPrompt::default();
-        let mut notice = String::new();
-        for b in b"synthetic-key!" {
-            assert!(!prompt.key(*b, &dir.0, &mut notice));
-        }
-        assert!(!prompt.key(127, &dir.0, &mut notice));
-        assert!(!prompt.lines().join("\n").contains("synthetic-key"));
-        assert!(prompt.key(b'\r', &dir.0, &mut notice));
-        assert!(!notice.contains("synthetic-key"));
-        let key = dir.0.join("soloist/api-key");
-        assert_eq!(fs::read_to_string(&key).unwrap(), "synthetic-key\n");
-        let mut prompt = KeyPrompt::default();
-        assert!(!prompt.key(b'\r', &dir.0, &mut notice));
-        assert!(!prompt.error.is_empty());
-        assert!(prompt.key(27, &dir.0, &mut notice));
-        assert_eq!(fs::read_to_string(&key).unwrap(), "synthetic-key\n");
-    }
-    #[test]
-    fn soloist_key_dialog_rejects_overlong_pastes_instead_of_truncating() {
-        let dir = crate::installation::Temporary::new(&std::env::temp_dir(), "key-dialog").unwrap();
-        let mut prompt = KeyPrompt::default();
-        let mut notice = String::new();
-        for _ in 0..5000 {
-            prompt.key(b'x', &dir.0, &mut notice);
-        }
-        assert!(!prompt.key(b'\n', &dir.0, &mut notice));
-        assert!(crate::soloist::key_required(&dir.0));
-    }
-    #[test]
     fn addons_screen_shows_install_progress_and_service_states() {
         let mut menu = AddonMenu::default();
         let mut status = Status::default();
@@ -1484,42 +1377,8 @@ mod tests {
         assert!(matches!(menu.key(b'q'), Some(AddonAction::Cancel)));
     }
     #[test]
-    fn soloist_addon_shows_install_update_and_personal_key_instructions() {
-        let menu = AddonMenu {
-            selected: crate::addons::CATALOG
-                .iter()
-                .position(|a| a.id == "soloist")
-                .unwrap(),
-            ..Default::default()
-        };
-        let mut status = Status::default();
-        let frame = menu.lines(&status, 30, None, "");
-        assert!(frame.iter().any(|s| s == "Enter: download Spotify Soloist"));
-        assert!(
-            frame
-                .iter()
-                .any(|s| s.contains("Official client from Spotify"))
-        );
-        status.soloist_available = true;
-        status.spotify_backend = "soloist".into();
-        status.connected = true;
-        let frame = menu.lines(&status, 30, None, "");
-        assert!(
-            frame
-                .iter()
-                .any(|s| s.contains("Spotify Soloist   [Running]"))
-        );
-        assert!(frame.iter().any(|s| s.contains("Enter: set API key")));
-        assert!(frame.iter().any(|s| s == "u: update   x: remove"));
-        assert!(
-            !frame
-                .iter()
-                .any(|s| s.contains("ordinary Spotify audio keys"))
-        );
-    }
-    #[test]
     fn profile_menu_navigation_scrolls_and_cancel_does_not_save() {
-        let root = std::env::temp_dir().join(format!("spotiya-menu-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("vkstation-menu-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&root).unwrap();
         let mut menu = ProfileMenu::new(&root, "auto").unwrap();
         for key in b"\x1b[B\x1b[B\x1b[B" {
@@ -1648,7 +1507,7 @@ mod tests {
     fn refused_login_replaces_connecting_while_disconnected() {
         let mut status = Status {
             login_refused: "credentials".into(),
-            error: "Saved Spotify login was rejected; pair again with spotiya login".into(),
+            error: "Saved Spotify login was rejected; pair again with vkstation login".into(),
             ..Default::default()
         };
         let frame = rows(&status, "", 90, 24);

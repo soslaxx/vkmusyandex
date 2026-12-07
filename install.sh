@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-fail() { echo "spotiya: $*" >&2; exit 1; }
+fail() { echo "vkstation: $*" >&2; exit 1; }
 usage() { echo 'Usage: sh install.sh [--install | --check | --uninstall [--yes]]'; }
 SPOTIYA_MODE=menu
 SPOTIYA_YES=
@@ -19,7 +19,7 @@ while [ "$#" -gt 0 ]; do
 done
 [ -z "$SPOTIYA_YES" ] || [ "$SPOTIYA_MODE" = uninstall ] || fail '--yes requires --uninstall.'
 [ "$(id -u)" -eq 0 ] || fail 'Run this installer as root on the speaker.'
-SPOTIYA_BASE=/data/opt/spotify-connect
+SPOTIYA_BASE=/data/opt/vkstation
 if [ "$SPOTIYA_MODE" = menu ]; then
     echo 'Spotiya setup'
     echo '  1) Install or update to the latest stable release'
@@ -38,17 +38,17 @@ if [ "$SPOTIYA_MODE" = menu ]; then
         esac
     done
 fi
-if [ "$SPOTIYA_MODE" = install ] && [ -x "$SPOTIYA_BASE/spotiya" ]; then
+if [ "$SPOTIYA_MODE" = install ] && [ -x "$SPOTIYA_BASE/vkstation" ]; then
     echo 'Spotiya is installed; checking for updates...'
-    exec "$SPOTIYA_BASE/spotiya" --update
+    exec "$SPOTIYA_BASE/vkstation" --update
 fi
 if [ "$SPOTIYA_MODE" = uninstall ]; then
     [ -d "$SPOTIYA_BASE" ] || { echo 'Spotiya is not installed.'; exit 0; }
-    if [ -x "$SPOTIYA_BASE/spotiya" ] && "$SPOTIYA_BASE/spotiya" --help | grep -q -- '--uninstall'; then
+    if [ -x "$SPOTIYA_BASE/vkstation" ] && "$SPOTIYA_BASE/vkstation" --help | grep -q -- '--uninstall'; then
         # The binary owns service shutdown, locking and removal. Do not duplicate it here.
         set -- --uninstall
         [ -z "$SPOTIYA_YES" ] || set -- "$@" --yes
-        exec "$SPOTIYA_BASE/spotiya" "$@"
+        exec "$SPOTIYA_BASE/vkstation" "$@"
     fi
     echo 'Downloading a current uninstaller for this older installation...'
 fi
@@ -73,7 +73,7 @@ SPOTIYA_FREE=$(df -Pk /tmp | awk 'END { print $4 }')
 case "$SPOTIYA_FREE" in ''|*[!0-9]*) fail 'Cannot determine free space in /tmp.' ;; esac
 [ "$SPOTIYA_FREE" -ge 16384 ] || fail 'At least 16 MiB of free temporary space is required.'
 umask 077
-SPOTIYA_WORK=$(mktemp -d /tmp/spotiya-install.XXXXXX)
+SPOTIYA_WORK=$(mktemp -d /tmp/vkstation-install.XXXXXX)
 trap 'rm -rf "$SPOTIYA_WORK"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -89,8 +89,8 @@ download() {
     mv "$2.part" "$2"
 }
 
-SPOTIYA_ASSET=spotiya-armv7-linux-gnueabihf.tar.gz
-SPOTIYA_RELEASE=https://github.com/klockky/spotiya/releases/latest/download
+SPOTIYA_ASSET=vkstation-armv7-linux-gnueabihf.tar.gz
+SPOTIYA_RELEASE=https://github.com/soslaxx/vkmusyandex/releases/latest/download
 echo 'Downloading the latest stable Spotiya from GitHub over HTTPS...'
 download "$SPOTIYA_RELEASE/SHA256SUMS" "$SPOTIYA_WORK/SHA256SUMS"
 download "$SPOTIYA_RELEASE/$SPOTIYA_ASSET" "$SPOTIYA_WORK/$SPOTIYA_ASSET"
@@ -108,7 +108,7 @@ gzip -dc "$SPOTIYA_WORK/$SPOTIYA_ASSET" > "$SPOTIYA_WORK/package.tar"
 rm "$SPOTIYA_WORK/$SPOTIYA_ASSET"
 tar -xf "$SPOTIYA_WORK/package.tar" -C "$SPOTIYA_WORK"
 rm "$SPOTIYA_WORK/package.tar"
-"$SPOTIYA_WORK/spotiya/spotiya" --version || fail 'The release binary cannot run on this firmware.'
+"$SPOTIYA_WORK/vkstation/vkstation" --version || fail 'The release binary cannot run on this firmware.'
 if [ "$SPOTIYA_MODE" = check ]; then
     echo 'GitHub HTTPS download, checksum and ARM compatibility checks passed. Nothing installed.'
     exit 0
@@ -116,9 +116,9 @@ fi
 if [ "$SPOTIYA_MODE" = uninstall ]; then
     set -- --uninstall
     [ -z "$SPOTIYA_YES" ] || set -- "$@" --yes
-    "$SPOTIYA_WORK/spotiya/spotiya" "$@"
+    "$SPOTIYA_WORK/vkstation/vkstation" "$@"
     exit 0
 fi
-sh "$SPOTIYA_WORK/spotiya/scripts/install.sh"
-echo 'Spotiya is ready. Run: spotiya tui'
-echo 'Optional add-ons: spotiya addons'
+sh "$SPOTIYA_WORK/vkstation/scripts/install.sh"
+echo 'Spotiya is ready. Run: vkstation tui'
+echo 'Optional add-ons: vkstation addons'

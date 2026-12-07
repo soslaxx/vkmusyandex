@@ -1,4 +1,5 @@
 /target/
+/tools/vk-parser-check/target/
 /youtube/target/
 /dist/
 /.cache/

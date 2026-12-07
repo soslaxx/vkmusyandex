@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-pub(crate) const REPO: &str = "klockky/spotiya";
+pub(crate) const REPO: &str = "soslaxx/vkmusyandex";
 const MAX_ARCHIVE: u64 = 16 * 1024 * 1024;
 const MAX_EXPANDED: u64 = 32 * 1024 * 1024;
 
@@ -89,7 +89,7 @@ fn extract(archive: &Path, destination: &Path) -> io::Result<PathBuf> {
                 .iter()
                 .any(|p| !matches!(p, std::path::Component::Normal(_)))
             || parts.len() > 4
-            || parts[0].as_os_str() != "spotiya"
+            || parts[0].as_os_str() != "vkstation"
         {
             return Err(error("Unsafe path in release archive"));
         }
@@ -105,21 +105,21 @@ fn extract(archive: &Path, destination: &Path) -> io::Result<PathBuf> {
         let allowed = matches!(
             path.to_str(),
             Some(
-                "spotiya/spotiya"
-                    | "spotiya/README.md"
-                    | "spotiya/LICENSE"
-                    | "spotiya/bin/spotiya"
-                    | "spotiya/scripts/install.sh"
-                    | "spotiya/profiles/mini1.json"
-                    | "spotiya/profiles/mini2.json"
-                    | "spotiya/profiles/generic.json"
-                    | "spotiya/packaging/run.sh"
-                    | "spotiya/packaging/start.sh"
-                    | "spotiya/packaging/stop.sh"
-                    | "spotiya/packaging/boot.sh"
-                    | "spotiya/packaging/service.sh"
-                    | "spotiya/packaging/cli.sh"
-                    | "spotiya/packaging/S99spotify-connect"
+                "vkstation/vkstation"
+                    | "vkstation/README.md"
+                    | "vkstation/LICENSE"
+                    | "vkstation/bin/vkstation"
+                    | "vkstation/scripts/install.sh"
+                    | "vkstation/profiles/mini1.json"
+                    | "vkstation/profiles/mini2.json"
+                    | "vkstation/profiles/generic.json"
+                    | "vkstation/packaging/run.sh"
+                    | "vkstation/packaging/start.sh"
+                    | "vkstation/packaging/stop.sh"
+                    | "vkstation/packaging/boot.sh"
+                    | "vkstation/packaging/service.sh"
+                    | "vkstation/packaging/cli.sh"
+                    | "vkstation/packaging/S99vkstation"
             )
         );
         if !allowed {
@@ -139,11 +139,11 @@ fn extract(archive: &Path, destination: &Path) -> io::Result<PathBuf> {
             .mode(0o600)
             .open(&target)?;
         io::copy(&mut entry, &mut file)?;
-        if target.file_name().is_some_and(|s| s == "spotiya") {
+        if target.file_name().is_some_and(|s| s == "vkstation") {
             fs::set_permissions(target, fs::Permissions::from_mode(0o755))?;
         }
     }
-    Ok(destination.join("spotiya"))
+    Ok(destination.join("vkstation"))
 }
 /// Copies a local archive into a private file first, so replacing the source after
 /// verification cannot change what gets installed.
@@ -164,7 +164,7 @@ pub(crate) fn copy_limited(source: &Path, copy: &Path, limit: u64) -> io::Result
 }
 pub fn local(archive: &Path, sums: &Path) -> io::Result<()> {
     let text = limited_file(sums, 65536)?;
-    let stage = Temporary::new(Path::new("/tmp"), "spotiya-update")?;
+    let stage = Temporary::new(Path::new("/tmp"), "vkstation-update")?;
     let copy = stage.0.join(ASSET);
     copy_limited(archive, &copy, MAX_ARCHIVE)?;
     install_verified(&copy, &text, &stage.0, None)
@@ -177,7 +177,7 @@ fn install_verified(
 ) -> io::Result<()> {
     verify(archive, sums)?;
     let root = extract(archive, stage)?;
-    let binary = root.join("spotiya");
+    let binary = root.join("vkstation");
     if let Some(expected) = expected
         && parse_version(&installation::version(&binary)?)? != parse_version(expected)?
     {
@@ -254,7 +254,7 @@ pub(crate) async fn release(
 pub(crate) fn client() -> io::Result<reqwest::Client> {
     reqwest::Client::builder()
         .https_only(true)
-        .user_agent(concat!("spotiya/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("vkstation/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(8))
         .timeout(Duration::from_secs(60))
         .redirect(reqwest::redirect::Policy::limited(5))
@@ -327,7 +327,7 @@ pub fn remote(check: bool, tag: Option<&str>) -> io::Result<()> {
         if check { println!("{}",if latest > current { "An update is available." } else { "No newer release." }); return Ok(()); }
         if latest <= current { println!("No newer release; installation skipped."); return Ok(()); }
         if !cfg!(target_arch="arm") { return Err(error("Published binaries require ARMv7 Linux; run update on the speaker")); }
-        let stage = Temporary::new(Path::new("/tmp"),"spotiya-update")?;
+        let stage = Temporary::new(Path::new("/tmp"),"vkstation-update")?;
         if installation::free_bytes(&stage.0)? < MAX_EXPANDED + MAX_ARCHIVE + 2*1024*1024 { return Err(error("Not enough temporary space to download and unpack release")); }
         let download_base = format!("https://github.com/{REPO}/releases/download/{}",release.tag_name);
         let archive = stage.0.join(ASSET); let sums = stage.0.join("SHA256SUMS");
@@ -356,7 +356,7 @@ mod tests {
     }
     #[test]
     fn checksums_reject_corruption_missing_and_duplicate_entries() {
-        let dir = Temporary::new(&std::env::temp_dir(), "spotiya-checksum-test").unwrap();
+        let dir = Temporary::new(&std::env::temp_dir(), "vkstation-checksum-test").unwrap();
         let path = dir.0.join(ASSET);
         fs::write(&path, b"data").unwrap();
         let line = format!("{:x}  {ASSET}\n", Sha256::digest(b"data"));
@@ -368,24 +368,24 @@ mod tests {
     }
     #[test]
     fn archive_extraction_rejects_links_unexpected_paths_and_duplicates() {
-        let dir = Temporary::new(&std::env::temp_dir(), "spotiya-archive-test").unwrap();
+        let dir = Temporary::new(&std::env::temp_dir(), "vkstation-archive-test").unwrap();
         let path = dir.0.join("release.gz");
         for (name, kind) in [
-            ("spotiya/spotiya", tar::EntryType::Symlink),
+            ("vkstation/vkstation", tar::EntryType::Symlink),
             ("outside/file", tar::EntryType::Regular),
-            ("spotiya/secret", tar::EntryType::Regular),
+            ("vkstation/secret", tar::EntryType::Regular),
         ] {
             archive(&path, name, kind);
             assert!(extract(&path, &dir.0).is_err());
         }
-        archive(&path, "spotiya/spotiya", tar::EntryType::Regular);
+        archive(&path, "vkstation/vkstation", tar::EntryType::Regular);
         extract(&path, &dir.0).unwrap();
-        assert_eq!(fs::read(dir.0.join("spotiya/spotiya")).unwrap(), b"abc");
+        assert_eq!(fs::read(dir.0.join("vkstation/vkstation")).unwrap(), b"abc");
         assert!(extract(&path, &dir.0).is_err());
     }
     #[test]
     fn archive_parent_traversal_is_rejected() {
-        let dir = Temporary::new(&std::env::temp_dir(), "spotiya-traversal-test").unwrap();
+        let dir = Temporary::new(&std::env::temp_dir(), "vkstation-traversal-test").unwrap();
         let path = dir.0.join("release.gz");
         let gzip = flate2::write::GzEncoder::new(
             fs::File::create(&path).unwrap(),
@@ -393,7 +393,7 @@ mod tests {
         );
         let mut tar = tar::Builder::new(gzip);
         let mut header = tar::Header::new_gnu();
-        let name = b"spotiya/../../outside";
+        let name = b"vkstation/../../outside";
         header.as_mut_bytes()[..name.len()].copy_from_slice(name);
         header.set_size(3);
         header.set_mode(0o644);

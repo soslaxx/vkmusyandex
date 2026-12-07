@@ -10,7 +10,7 @@ pub fn system_name() -> String {
             return name;
         }
     }
-    "spotiya".to_owned()
+    "VKStation".to_owned()
 }
 fn usable_name(name: &str) -> Option<String> {
     let name = name.trim();

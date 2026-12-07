@@ -6,7 +6,7 @@ SPOTIYA_CACHE=${SPOTIYA_CACHE:-"${XDG_CACHE_HOME:-$HOME/.cache}/spotiya"}
 SPOTIYA_TOOLCHAIN=${SPOTIYA_TOOLCHAIN:-"$SPOTIYA_CACHE/gcc-linaro-6.5.0-2018.12-x86_64_arm-linux-gnueabihf"}
 SPOTIYA_ALSA_SYSROOT=${SPOTIYA_ALSA_SYSROOT:-"$SPOTIYA_CACHE/alsa-sysroot-glibc223"}
 SPOTIYA_QEMU=${SPOTIYA_QEMU:-qemu-arm}
-SPOTIYA_BINARY=${1:-"$SPOTIYA_ROOT/${CARGO_TARGET_DIR:-target}/armv7-unknown-linux-gnueabihf/release/spotiya"}
+SPOTIYA_BINARY=${1:-"$SPOTIYA_ROOT/${CARGO_TARGET_DIR:-target}/armv7-unknown-linux-gnueabihf/release/vkstation"}
 SPOTIYA_OUTPUT=$(mktemp)
 trap 'rm -f "$SPOTIYA_OUTPUT"' EXIT HUP INT TERM
 
@@ -24,10 +24,10 @@ expect() {
 
 SPOTIYA_VERSION=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$SPOTIYA_ROOT/Cargo.toml" | head -n 1)
 run --version
-expect "spotiya $SPOTIYA_VERSION "
+expect "vkstation $SPOTIYA_VERSION "
 run --help
-expect 'spotiya --play QUERY'
-expect 'spotiya --uninstall [--yes]'
+expect 'vkstation --play QUERY'
+expect 'vkstation --uninstall [--yes]'
 if run --uninstall --update; then
     echo 'Smoke test: uninstall was accepted together with update' >&2
     exit 1
@@ -46,4 +46,4 @@ if run --no-such-option; then
     exit 1
 fi
 expect 'Error: unknown option: --no-such-option'
-echo "ARM smoke test passed: spotiya $SPOTIYA_VERSION starts under $SPOTIYA_QEMU"
+echo "ARM smoke test passed: vkstation $SPOTIYA_VERSION starts under $SPOTIYA_QEMU"

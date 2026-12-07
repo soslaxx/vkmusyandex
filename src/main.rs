@@ -43,20 +43,22 @@ mod doctor;
 mod ducking;
 mod installation;
 mod logging;
+mod music_backend;
 mod playback;
 mod profile_selection;
 mod profiles;
 mod recovery;
 mod screen;
-mod soloist;
-mod soloist_install;
 mod spectrum;
-mod spotify_backend;
 mod supervisor;
-use spotify_backend::{Backend, Handle};
+use music_backend::{Backend, Handle};
 mod tui;
 mod update;
+mod vk_backend;
+mod vk_music;
+mod vk_parser;
 mod voice;
+mod voice_intent;
 mod volume_guard;
 mod youtube;
 
@@ -271,7 +273,7 @@ struct Options {
 }
 fn options() -> Result<Option<Options>, String> {
     let mut result = Options {
-        state_dir: "/data/opt/spotify-connect/receiver-state".into(),
+        state_dir: "/data/opt/vkstation/receiver-state".into(),
         name: device::system_name(),
         buttons: true,
         voice: true,
@@ -309,14 +311,26 @@ fn options() -> Result<Option<Options>, String> {
                     .map_err(|e| e.to_string())?;
                 backend.save(&result.state_dir).map_err(|e| e.to_string())?;
                 println!(
-                    "Spotify backend: {}; restart Spotiya to apply",
+                    "Music backend: {}; restart VKStation to apply",
                     backend.name()
                 );
                 return Ok(None);
             }
-            "--soloist-key" => {
-                soloist::save_key(&result.state_dir).map_err(|e| e.to_string())?;
-                println!("Soloist key saved; restart Spotiya to apply");
+            "--vk-token" => {
+                vk_music::store_token(&result.state_dir).map_err(|e| e.to_string())?;
+                println!("VK token stored privately; restart VKStation to apply");
+                return Ok(None);
+            }
+            "--vk-check-download" => {
+                let query = args.next().ok_or("missing VK search query")?;
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .map_err(|e| e.to_string())?;
+                let size = runtime
+                    .block_on(vk_backend::check_download(&result.state_dir, &query))
+                    .map_err(|e| e.to_string())?;
+                println!("VK stream downloaded: {size} bytes");
                 return Ok(None);
             }
             "--addon-install" => addon_install = Some(args.next().ok_or("missing add-on id")?),
@@ -352,7 +366,7 @@ fn options() -> Result<Option<Options>, String> {
                     .ok_or("missing report path; use - for an automatic path")?;
                 doctor_report = Some(if path == "-" {
                     std::env::temp_dir()
-                        .join(format!("spotiya-doctor-{}.json", uuid::Uuid::new_v4()))
+                        .join(format!("vkstation-doctor-{}.json", uuid::Uuid::new_v4()))
                 } else {
                     path.into()
                 });
@@ -397,21 +411,6 @@ fn options() -> Result<Option<Options>, String> {
                 tui::run(&result.state_dir, false).map_err(|e| e.to_string())?;
                 return Ok(None);
             }
-            "--login" => {
-                use std::io::BufRead;
-                let reader = control::login().map_err(|e| e.to_string())?;
-                for line in reader.lines() {
-                    let line = line.map_err(|e| e.to_string())?;
-                    println!("{}", control::login_line(&line));
-                    if line.starts_with("DONE") {
-                        return Ok(None);
-                    }
-                    if line.starts_with("ERROR") {
-                        return Err("Login was not completed".into());
-                    }
-                }
-                return Err("Pairing connection closed before login completed".into());
-            }
             "--youtube-url" => {
                 let url = args.next().ok_or("missing YouTube link")?;
                 if youtube::video_id(&url).is_none() {
@@ -449,10 +448,7 @@ fn options() -> Result<Option<Options>, String> {
                 return Ok(None);
             }
             "--version" => {
-                println!(
-                    "spotiya {} (Soloist / librespot 0.8.0)",
-                    env!("CARGO_PKG_VERSION")
-                );
+                println!("vkstation {} (VK Music)", env!("CARGO_PKG_VERSION"));
                 return Ok(None);
             }
             "--status" => {
@@ -464,7 +460,7 @@ fn options() -> Result<Option<Options>, String> {
             }
             "--help" | "-h" => {
                 println!(
-                    "spotiya [--state-dir PATH] [--name NAME] [--profile auto|mini1|mini2|generic|FILE] [--no-buttons] [--no-voice]\nspotiya --backend soloist|librespot | --backend-select soloist|librespot\nspotiya --soloist-key < PRIVATE_KEY_FILE\nspotiya --profiles | --profile-info | --profile-select ID_OR_JSON\nspotiya --tui | --addons | --login | --status | --version\nspotiya --doctor | --doctor-report PATH\nspotiya --update | --update-check | --update-tag VERSION\nspotiya --uninstall [--yes]\nspotiya --update-file ARCHIVE SHA256SUMS\nspotiya --addon-install ID | --addon-install-file ID ARCHIVE SHA256SUMS | --addon-remove ID\nspotiya --play QUERY | --resume | --pause | --toggle | --next | --previous\nspotiya --volume 0..100 | --voice on/off | --spectrum on/off | --airplay on/off | --youtube on/off | --release | --retry\nspotiya --youtube-url LINK"
+                    "vkstation [--state-dir PATH] [--name NAME] [--profile auto|mini1|mini2|generic|FILE] [--no-buttons] [--no-voice]\nvkstation --vk-token < PRIVATE_TOKEN_FILE\nvkstation --profiles | --profile-info | --profile-select ID_OR_JSON\nvkstation --tui | --addons | --status | --version\nvkstation --doctor | --doctor-report PATH\nvkstation --update-check | --update-file ARCHIVE SHA256SUMS\nvkstation --uninstall [--yes]\nvkstation --addon-install ID | --addon-install-file ID ARCHIVE SHA256SUMS | --addon-remove ID\nvkstation --play QUERY | --resume | --pause | --toggle | --next | --previous\nvkstation --volume 0..100 | --voice on/off | --spectrum on/off | --airplay on/off | --youtube on/off | --release | --retry\nvkstation --youtube-url LINK"
                 );
                 return Ok(None);
             }
@@ -519,12 +515,9 @@ fn options() -> Result<Option<Options>, String> {
         };
         let addon = addons::find(&id).map_err(|e| e.to_string())?;
         if outcome == addons::Outcome::Installed && addon.command.is_some() {
-            println!("{}. Enable it in spotiya addons.", outcome.message(addon));
+            println!("{}. Enable it in vkstation addons.", outcome.message(addon));
         } else {
             println!("{}.", outcome.message(addon));
-        }
-        if id == "soloist" {
-            soloist::prompt_key_if_missing(&result.state_dir).map_err(|e| e.to_string())?;
         }
         return Ok(None);
     }
@@ -541,7 +534,7 @@ fn options() -> Result<Option<Options>, String> {
     }
     if let Some(root) = install_root {
         let root = fs::canonicalize(root).map_err(|e| e.to_string())?;
-        let binary = fs::canonicalize(install_binary.unwrap_or_else(|| root.join("spotiya")))
+        let binary = fs::canonicalize(install_binary.unwrap_or_else(|| root.join("vkstation")))
             .map_err(|e| e.to_string())?;
         installation::install(&root, &binary, false).map_err(|e| e.to_string())?;
         return Ok(None);
@@ -623,7 +616,9 @@ impl Rejected {
     }
     fn status(self) -> &'static str {
         match self {
-            Self::Credentials => "Saved Spotify login was rejected; pair again with spotiya login",
+            Self::Credentials => {
+                "Saved Spotify login was rejected; pair again with vkstation login"
+            }
             Self::Premium => "Spotify Premium is required for this account",
         }
     }
@@ -739,7 +734,7 @@ async fn stop_connection(
 
 fn main() -> std::process::ExitCode {
     unsafe extern "C" {
-        fn spotiya_native_stderr();
+        fn vkstation_native_stderr();
     }
     let report = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -748,7 +743,7 @@ fn main() -> std::process::ExitCode {
         report(info);
     }));
     unsafe {
-        spotiya_native_stderr();
+        vkstation_native_stderr();
         libc::umask(0o077);
         libc::mallopt(libc::M_ARENA_MAX, 1);
         // Player creates its own multi-thread runtime after this single-threaded entry point.
@@ -787,7 +782,7 @@ async fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
         .backend
         .map(Ok)
         .unwrap_or_else(|| Backend::read(&options.state_dir))?;
-    let is_soloist = backend_kind == Backend::Soloist;
+    let is_vk = backend_kind == Backend::Vk;
     let _lock = file_lock(&options.state_dir, "receiver.lock")?;
     logging::init()?;
     let resolved = resolved_profile(&options)?;
@@ -819,9 +814,9 @@ async fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
             fs::write(&temp, &config.device_id).and_then(|_| fs::rename(&temp, &id_file))?;
         }
     }
-    config.tmp_dir = "/tmp/spotiya".into();
+    config.tmp_dir = "/tmp/vkstation".into();
     fs::create_dir_all(&config.tmp_dir)?;
-    let mut discovery = if is_soloist {
+    let mut discovery = if is_vk {
         None
     } else {
         Some(
@@ -898,11 +893,7 @@ async fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
         ))
     });
     let (login_tx, mut login_rx) = mpsc::channel::<auth::Login>(1);
-    let control_config = if is_soloist {
-        None
-    } else {
-        Some(config.clone())
-    };
+    let control_config = if is_vk { None } else { Some(config.clone()) };
     let (airplay_tx, mut airplay_rx) = mpsc::channel::<airplay::Request>(8);
     let (youtube_tx, mut youtube_rx) = mpsc::channel::<youtube::Request>(8);
     let control_spectrum = shared.spectrum.clone();
@@ -937,6 +928,7 @@ async fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
     });
     // Bumped whenever the Spotify connection or ownership changes, so queued intents expire.
     let mut voice_epoch = 0u64;
+    let mut voice_cancel_retry: Option<tokio::task::JoinHandle<()>> = None;
     let audio_guard = Arc::new(audio_guard::AudioGuard::new());
     let audio_worker = native.map(|address| {
         let guard = audio_guard.clone();
@@ -951,18 +943,14 @@ async fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
             .expect("controls capability requires a driver");
         Some(
             std::thread::Builder::new()
-                .name("spotiya-controls".into())
+                .name("vkstation-controls".into())
                 .stack_size(128 * 1024)
                 .spawn(move || config.run(caps))?,
         )
     } else {
         None
     };
-    let mut credentials = if is_soloist {
-        None
-    } else {
-        cache.credentials()
-    };
+    let mut credentials = if is_vk { None } else { cache.credentials() };
     // Credentials that worked before a pending login, restored if the new account cannot connect.
     let mut fallback = None;
     // Set when Spotify refused the saved login; retries wait for new credentials.
@@ -980,7 +968,7 @@ async fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
     let mut status_buffer = Vec::new();
     let mut info = control::Status {
         name: options.name.clone(),
-        spotify_backend: backend_kind.name().into(),
+        music_backend: backend_kind.name().into(),
         voice: voice_enabled,
         voice_supported: caps.voice,
         profile: profile.id.clone(),
@@ -1013,24 +1001,20 @@ async fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
         youtube::Runtime::new(&base, &options.state_dir, &options.name, &profile.audio);
     youtube.poll(&shared.airplay).await;
     youtube.status(&mut info, &shared.airplay);
-    if is_soloist {
-        soloist::receive_levels(shared.airplay.clone(), shared.spectrum.clone())?;
-    }
-    let (mut soloist_task, mut soloist_state) = if is_soloist {
-        let (handle, task, state) = soloist::spawn(
-            base.clone(),
+    let (mut vk_task, mut vk_state) = if is_vk {
+        let (handle, task, state) = vk_backend::spawn(
             options.state_dir.clone(),
             options.name.clone(),
             shared.airplay.clone(),
         );
-        spirc = Some(Handle::Soloist(handle));
+        spirc = Some(Handle::Vk(handle));
         (Some(task), Some(state))
     } else {
         (None, None)
     };
-    let mut soloist_volume_revision = 0;
-    let mut soloist_error = String::new();
-    let mut soloist_connected = false;
+    let mut vk_volume_revision = 0;
+    let mut vk_error = String::new();
+    let mut vk_connected = false;
     let mut playback = playback::Playback::default();
     let mut failures = recovery::Failures::default();
     let mut retry_track = None::<String>;
@@ -1052,16 +1036,18 @@ async fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
         tokio::select! {
             _=terminate.recv()=>break,
             _=tokio::signal::ctrl_c()=>break,
-            changed=async {match soloist_state.as_mut() {Some(state)=>state.changed().await,None=>std::future::pending().await}}, if soloist_state.is_some()=>{
-                if let Some(state)=soloist_state.as_ref() {
+            changed=async {match vk_state.as_mut() {Some(state)=>state.changed().await,None=>std::future::pending().await}}, if vk_state.is_some()=>{
+                if let Some(state)=vk_state.as_ref() {
                     let state=state.borrow().clone();
-                    soloist_error=state.error.clone();soloist_connected=state.connected;
-                    playback.soloist(&state);
+                    vk_error=state.error.clone();vk_connected=state.connected;
+                    shared.active.store(state.active, Ordering::Release);
+                    shared.paused.store(state.status == "paused", Ordering::Release);
+                    playback.vk(&state);
                     if !shared.airplay.active.load(Ordering::Acquire) {
                         info.title=state.title.clone();info.artist=state.artist.clone();info.album=state.album.clone();info.duration_ms=state.duration_ms;
                     }
-                    if state.volume_revision!=soloist_volume_revision {
-                        soloist_volume_revision=state.volume_revision;
+                    if state.volume_revision!=vk_volume_revision {
+                        vk_volume_revision=state.volume_revision;
                         if let Some(volume)=state.volume {mixer.set_master_volume(from_percent(volume));}
                     }
                     if state.playing() {
@@ -1073,7 +1059,7 @@ async fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                 }
-                if changed.is_err() {soloist_state=None;}
+                if changed.is_err() {vk_state=None;}
             },
             fresh=async {match discovery.as_mut() {Some(d)=>d.next().await,None=>std::future::pending().await}}, if discovery.is_some()=>{
                 let Some(fresh)=fresh else { eprintln!("receiver: discovery stopped"); break; };
@@ -1286,11 +1272,16 @@ async fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
             Some(event)=voice_rx.recv()=>{
                 if event.received.elapsed()>VOICE_EXPIRY {continue;}
                 if event.from_voice && !voice_enabled {continue;}
-                if is_soloist && let voice::Intent::Play(query)=&event.intent && !soloist::playable(query) {
-                    soloist_error="Soloist: text search is not supported; select music in Spotify or pass a spotify:track/album/playlist/episode URI".into();
-                    info.backend_error=soloist_error.clone();
-                    publish_status(&shared,&playback,&failures,rejected,&mut info,&mut last_status,&mut status_buffer);
-                    continue;
+                if event.from_voice {
+                    if let Some(task) = voice_cancel_retry.take() { task.abort(); }
+                    if matches!(&event.intent, voice::Intent::Play(_) | voice::Intent::Like) && let Some(address) = native {
+                        voice_cancel_retry = Some(tokio::spawn(async move {
+                            // Catch a late native response while keeping the window short
+                            // enough for a subsequent Alice conversation.
+                            tokio::time::sleep(Duration::from_millis(350)).await;
+                            if let Err(e) = voice::cancel_alice(address).await { eprintln!("voice: late cancel failed: {e}"); }
+                        }));
+                    }
                 }
                 let intent=match event.intent {
                     voice::Intent::Airplay(enabled)=>{
@@ -1307,12 +1298,12 @@ async fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
                         publish_status(&shared,&playback,&failures,rejected,&mut info,&mut last_status,&mut status_buffer);
                         continue;
                     },
-                    voice::Intent::Retry if is_soloist=>{
+                    voice::Intent::Retry if is_vk=>{
                         if let Some(handle)=spirc.take(){let _=handle.shutdown();}
-                        if let Some(task)=soloist_task.take(){let _=task.await;}
-                        let (handle,task,state)=soloist::spawn(base.clone(),options.state_dir.clone(),options.name.clone(),shared.airplay.clone());
-                        spirc=Some(Handle::Soloist(handle));soloist_task=Some(task);soloist_state=Some(state);
-                        soloist_error.clear();soloist_volume_revision=0;soloist_connected=false;playback.reset();continue;
+                        if let Some(task)=vk_task.take(){let _=task.await;}
+                        let (handle,task,state)=vk_backend::spawn(options.state_dir.clone(),options.name.clone(),shared.airplay.clone());
+                        spirc=Some(Handle::Vk(handle));vk_task=Some(task);vk_state=Some(state);
+                        vk_error.clear();vk_volume_revision=0;vk_connected=false;playback.reset();continue;
                     },
                     voice::Intent::Retry=>{
                         if let Some(uri)=failures.retry() {
@@ -1346,10 +1337,19 @@ async fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
                     voice::Intent::Release=>{
                         if shared.airplay.holds_youtube() {let _=youtube.send("STOP");}
                         else if shared.airplay.active.load(Ordering::Acquire) {airplay.stop(&shared.airplay).await;}
-                        if let Some(handle)=spirc.as_ref(){let _=handle.disconnect(true);}
+                        if let Some(handle)=spirc.as_ref() {
+                            if let Err(e)=handle.release_and_wait().await {
+                                eprintln!("voice: audio release before Quasar response failed: {e}");
+                            }
+                        }
                         voice_epoch+=1;
                         playback.reset();shared.paused.store(false,Ordering::Relaxed);
                         shared.active.store(false,Ordering::Release);audio_guard.set_playing(false);
+                        continue;
+                    },
+                    voice::Intent::Like=>{
+                        if event.from_voice && let Some(address)=native { let _=voice::cancel_alice(address).await; }
+                        if let Some(handle)=spirc.as_ref() { if let Err(e)=handle.like() { eprintln!("voice: like failed: {e}"); } }
                         continue;
                     },
                     // YouTube toggles by its own state (below); others by ours.
@@ -1402,8 +1402,8 @@ async fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
                     voice::Intent::Play(query)=>{
                         if !prepared {eprintln!("voice: could not cancel native conversation");continue;}
                         let _=handle.activate();
-                        let uri=if query.starts_with("spotify:") {query} else {voice::context(&query)};
-                        match handle.load_uri(uri) {Ok(())=>eprintln!("voice: Spotify music query queued"),Err(e)=>{eprintln!("voice: {e}");if is_soloist {soloist_error=e.to_string();}}}
+                        let uri=voice::context(&query);
+                        match handle.load_uri(uri) {Ok(())=>eprintln!("voice: VK Music query queued"),Err(e)=>{eprintln!("voice: {e}");if is_vk {vk_error=e.to_string();}}}
                     },
                     voice::Intent::Resume if !shared.active.load(Ordering::Acquire) && last_track.is_some()=>{
                         if !prepared {continue;}
@@ -1454,13 +1454,9 @@ async fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
         }
         let playing = playback.playing() || shared.airplay.active.load(Ordering::Acquire);
         audio_guard.set_playing(playing);
-        info.soloist_available = soloist_install::available();
-        info.connected = if is_soloist {
-            soloist_connected
-        } else {
-            spirc.is_some()
-        };
-        info.backend_error = soloist_error.clone();
+        info.vk_ready = vk_connected;
+        info.connected = if is_vk { vk_connected } else { spirc.is_some() };
+        info.backend_error = vk_error.clone();
         info.native_guard = playing && audio_guard.healthy();
         publish_status(
             &shared,
@@ -1494,7 +1490,7 @@ async fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
     if let Some(discovery) = discovery.take() {
         let _ = tokio::time::timeout(Duration::from_secs(2), discovery.shutdown()).await;
     }
-    if let Some(task) = soloist_task.take() {
+    if let Some(task) = vk_task.take() {
         let _ = task.await;
     }
     info.connected = false;

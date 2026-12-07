@@ -1,3 +1,3 @@
 #!/bin/sh
 set -eu
-exec /data/opt/spotify-connect/start.sh
+exec /data/opt/vkstation/start.sh
